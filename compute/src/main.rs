@@ -16,11 +16,15 @@ struct Team {
 struct Game {
     #[serde(rename = "gameState")]
     game_state: String,
+    #[serde(rename = "gameType")]
+    game_type: u32, // 1 = preseason, 2 = regular season, 3 = playoffs
     #[serde(rename = "awayTeam")]
     away_team: Team,
     #[serde(rename = "homeTeam")]
     home_team: Team,
 }
+
+const REGULAR_SEASON_GAME_TYPE: u32 = 2;
 
 #[derive(Deserialize, Debug)]
 struct GameDay {
@@ -338,9 +342,14 @@ fn find_next_game_for_cup_holder() -> Result<Option<NextGame>, Error> {
                         let date_str = day["date"].as_str().unwrap_or("");
                         if let Some(games) = day["games"].as_array() {
                             for game in games {
+                                let game_type = game["gameType"].as_u64().unwrap_or(0);
+                                if game_type != REGULAR_SEASON_GAME_TYPE as u64 {
+                                    continue; // Skip preseason/playoff games
+                                }
+
                                 let away_team = game["awayTeam"]["abbrev"].as_str().unwrap_or("");
                                 let home_team = game["homeTeam"]["abbrev"].as_str().unwrap_or("");
-                                
+
                                 if away_team == cup_holder || home_team == cup_holder {
                                     let opponent = if away_team == cup_holder {
                                         home_team.to_string()
@@ -454,8 +463,8 @@ fn check_team_game_result(
     for game_day in schedule.game_week {
         if game_day.date == date {
             for game in game_day.games {
-                // Only check completed games
-                if game.game_state == "OFF" {
+                // Only check completed regular-season games (skip preseason/playoffs)
+                if game.game_state == "OFF" && game.game_type == REGULAR_SEASON_GAME_TYPE {
                     // Check if our team played
                     let is_away = game.away_team.abbrev == team_abbrev;
                     let is_home = game.home_team.abbrev == team_abbrev;
@@ -516,6 +525,23 @@ fn update_in_season_cup() -> Result<Response, Error> {
     // Get the last update date as timestamp
     let last_update = current_state.get_last_update_date();
     let duration: Duration = now - last_update;
+
+    // Before the season starts, last_update is in the future relative to "now".
+    // Bail out without touching state so we never process (and don't accidentally
+    // count) preseason games, and don't drift last_update earlier than the
+    // season-opener default.
+    if duration.num_days() < 0 {
+        let response_json = format!(
+            r#"{{"status": "success", "message": "Season hasn't started yet", "days_processed": 0, "current_date": "{}", "current_owner": "{}"}}"#,
+            now.format("%Y-%m-%d"),
+            current_state.current_owner
+        );
+        return Ok(Response::from_status(StatusCode::OK)
+            .with_content_type(mime::APPLICATION_JSON)
+            .with_header("Access-Control-Allow-Origin", "*")
+            .with_body_text_plain(&response_json));
+    }
+
     let days_to_process = duration.num_days() as u32;
     println!(
         "Days to process: {} {} {}",
