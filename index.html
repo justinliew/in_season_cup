@@ -546,16 +546,19 @@
 
             try {
                 // Fetch all data in parallel
-                const [players, history] = await Promise.all([
+                const [players, history, state] = await Promise.all([
                     fetchData('/players'),
-                    fetchData('/cup-history')
+                    fetchData('/cup-history'),
+                    fetchData('/state')
                 ]);
 
                 playersData = players.players;
                 cupHistory = history;
 
-                // Get current owner from cup history (team with most recent cup day)
-                findCurrentOwner();
+                // /state is the authoritative source for who holds the cup right now -
+                // cup_history only has entries once days have actually been processed,
+                // which isn't true yet before the season starts.
+                currentOwner = state.current_owner;
 
                 // Display the data
                 displayCurrentHolder();
@@ -571,23 +574,6 @@
                 hideLoading();
                 showError('Failed to load cup data. Please check your connection and try again.');
             }
-        }
-
-        function findCurrentOwner() {
-            let mostRecentDate = '';
-            let mostRecentTeam = '';
-
-            cupHistory.teams.forEach(team => {
-                if (team.cup_days.length > 0) {
-                    const lastDate = team.cup_days[team.cup_days.length - 1];
-                    if (lastDate > mostRecentDate) {
-                        mostRecentDate = lastDate;
-                        mostRecentTeam = team.team;
-                    }
-                }
-            });
-
-            currentOwner = mostRecentTeam;
         }
 
         function displayCurrentHolder() {
