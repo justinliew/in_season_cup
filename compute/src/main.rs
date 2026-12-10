@@ -549,6 +549,10 @@ fn update_in_season_cup() -> Result<Response, Error> {
     );
     let mut days_processed = 0;
     let mut current_owner = current_state.current_owner.clone();
+    // Tracks the last day we actually resolved a result for. On an API error we stop
+    // here (rather than guessing "kept cup") so the failed day gets retried next time
+    // instead of being permanently recorded as a guess.
+    let mut last_resolved_date = last_update;
 
     // Process each day from last update to today
     for day_offset in 1..=days_to_process {
@@ -620,12 +624,13 @@ fn update_in_season_cup() -> Result<Response, Error> {
                 }
                 Err(e) => {
                     let error_msg = format!("Error checking game result: {:?}", e);
-                    println!("  {}", error_msg);
-                    (
-                        "API Error - kept cup".to_string(),
-                        Some(error_msg),
-                        current_owner.clone(),
-                    )
+                    println!(
+                        "  {} - stopping here, will retry {} on the next update",
+                        error_msg, day_date_str
+                    );
+                    // Don't guess - stop processing so this day is retried next time
+                    // instead of being permanently recorded with a made-up result.
+                    break;
                 }
             };
 
@@ -645,15 +650,17 @@ fn update_in_season_cup() -> Result<Response, Error> {
 
         // Update current owner
         current_owner = ending_owner;
+        last_resolved_date = day_date;
         println!("  New cup owner: {}", current_owner);
 
         days_processed += 1;
     }
 
-    // Update the state with yesterday's date (since we process up to yesterday)
-    current_state.last_update_year = now.year() as u32;
-    current_state.last_update_month = now.month();
-    current_state.last_update_day = now.day();
+    // Update the state up to the last day we actually resolved - if an API error cut
+    // processing short, this stays behind `now` so the unresolved day is retried next time.
+    current_state.last_update_year = last_resolved_date.year() as u32;
+    current_state.last_update_month = last_resolved_date.month();
+    current_state.last_update_day = last_resolved_date.day();
     current_state.current_owner = current_owner.clone();
 
     // Save state, cup history, and audit log
@@ -661,10 +668,11 @@ fn update_in_season_cup() -> Result<Response, Error> {
     set_cup_history(&cup_history)?;
     set_audit_log(&audit_log)?;
 
-    let today_str = now.format("%Y-%m-%d").to_string();
     let response_json = format!(
         r#"{{"status": "success", "message": "In-season cup updated", "days_processed": {}, "current_date": "{}", "current_owner": "{}"}}"#,
-        days_processed, today_str, current_state.current_owner
+        days_processed,
+        last_resolved_date.format("%Y-%m-%d"),
+        current_state.current_owner
     );
 
     Ok(Response::from_status(StatusCode::OK)

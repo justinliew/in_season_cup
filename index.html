@@ -635,15 +635,14 @@
                 const nextGame = await fetchNextGame();
 
                 if (nextGame) {
-                    // Format the date in PST to match backend calculations
-                    const dateParts = nextGame.date.split('-');
-                    const gameDate = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2]));
+                    // The API date is a calendar date, not a local-time instant.
+                    const gameDate = new Date(`${nextGame.date}T00:00:00Z`);
                     const formattedDate = gameDate.toLocaleDateString('en-US', {
                         weekday: 'long',
                         year: 'numeric',
                         month: 'long',
                         day: 'numeric',
-                        timeZone: 'America/Los_Angeles'
+                        timeZone: 'UTC'
                     });
 
                     // Format the time in PST to match backend calculations
